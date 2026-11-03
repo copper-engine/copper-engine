@@ -53,6 +53,54 @@ public abstract class Workflow<D> implements Serializable {
      */
     public static final int NO_TIMEOUT = -1;
 
+    /**
+     * System property controlling whether instances may be created from workflow classes that have not been
+     * transformed by the COPPER instrumentation (see {@link Transformed}). The check is enforced by default; start
+     * the JVM with {@code -Dorg.copperengine.workflow.enforceTransformation=false} to allow untransformed instances.
+     * Equivalent to calling {@link #setTransformationEnforced(boolean)} before the first workflow is created.
+     */
+    public static final String ENFORCE_TRANSFORMATION_PROPERTY = "org.copperengine.workflow.enforceTransformation";
+
+    private static volatile boolean transformationEnforced = readEnforceTransformationProperty();
+
+    private static boolean readEnforceTransformationProperty() {
+        boolean enforced = !"false".equalsIgnoreCase(System.getProperty(ENFORCE_TRANSFORMATION_PROPERTY, "true"));
+        if (!enforced) {
+            logUntransformedInstancesAllowed();
+        }
+        return enforced;
+    }
+
+    private static void logUntransformedInstancesAllowed() {
+        logger.warn("Instances of untransformed workflow classes are allowed ({}=false); such instances cannot suspend and must not be processed by an engine", ENFORCE_TRANSFORMATION_PROPERTY);
+    }
+
+    /**
+     * @return whether the constructor rejects workflow classes without the {@link Transformed} annotation (the
+     *         default)
+     */
+    public static boolean isTransformationEnforced() {
+        return transformationEnforced;
+    }
+
+    /**
+     * Allows or forbids creating instances of workflow classes that have not been transformed by the COPPER
+     * instrumentation. Disabling the check is meant for unit tests that construct a workflow class directly, e.g.
+     * to call its methods without a workflow repository and engine. Untransformed instances cannot suspend
+     * ({@code wait}, {@code resubmit} and {@code savepoint} do not work without the instrumentation) and a processing
+     * engine still refuses to process them. The setting is global for the JVM; the initial value comes from
+     * {@link #ENFORCE_TRANSFORMATION_PROPERTY}.
+     *
+     * @param enforced
+     *        {@code true} to reject untransformed workflow classes (the default), {@code false} to allow them
+     */
+    public static void setTransformationEnforced(boolean enforced) {
+        if (!enforced && transformationEnforced) {
+            logUntransformedInstancesAllowed();
+        }
+        transformationEnforced = enforced;
+    }
+
     private transient ProcessingEngine engine;
     private transient String id = null;
     private transient Map<String, List<Response<?>>> responseMap = new HashMap<String, List<Response<?>>>();
@@ -80,8 +128,8 @@ public abstract class Workflow<D> implements Serializable {
     protected Workflow() {
         if (logger.isDebugEnabled())
             logger.debug("Creating new " + getClass().getName());
-        if (this.getClass().getAnnotation(Transformed.class) == null) {
-            throw new CopperRuntimeException(this.getClass().getName() + " has not been transformed");
+        if (transformationEnforced && this.getClass().getAnnotation(Transformed.class) == null) {
+            throw new CopperRuntimeException(this.getClass().getName() + " has not been transformed (see " + ENFORCE_TRANSFORMATION_PROPERTY + ")");
         }
     }
 
